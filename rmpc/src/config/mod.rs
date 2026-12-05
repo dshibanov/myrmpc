@@ -255,7 +255,12 @@ impl Config {
         layout: &SizedPaneOrSplit,
     ) -> Vec<PaneType> {
         tabs.values()
-            .flat_map(|tab| tab.panes.panes_iter().map(|pane| pane.pane.clone()))
+            .flat_map(|tab| {
+                tab.panes
+                    .panes_iter()
+                    .chain(tab.layout.iter().flat_map(|layout| layout.panes_iter()))
+                    .map(|pane| pane.pane.clone())
+            })
             .chain(layout.panes_iter().map(|pane| pane.pane.clone()))
             .unique()
             .collect_vec()

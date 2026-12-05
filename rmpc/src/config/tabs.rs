@@ -408,6 +408,11 @@ impl TabsFile {
                         .pane
                         .convert(library, border_set_library)
                         .with_context(|| format!("Failed to parse tab: {}", tab.name))?,
+                    layout: tab
+                        .layout
+                        .map(|layout| layout.convert(library, border_set_library))
+                        .transpose()
+                        .with_context(|| format!("Failed to parse layout of tab: {}", tab.name))?,
                     name: tab.name.into(),
                 })
             })
@@ -448,12 +453,16 @@ struct TabFile {
     #[serde(default)]
     border_type: BorderTypeFile,
     pane: PaneOrSplitFile,
+    /// Optional per-tab layout that replaces the theme layout while this tab is active.
+    #[serde(default)]
+    layout: Option<PaneOrSplitFile>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub name: TabName,
     pub panes: SizedPaneOrSplit,
+    pub layout: Option<SizedPaneOrSplit>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -986,6 +995,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Queue".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     direction: DirectionFile::Horizontal,
                     borders: BordersFile::NONE,
@@ -1170,6 +1180,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Logs".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1190,6 +1201,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Directories".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1210,6 +1222,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Artists".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1230,6 +1243,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Album Artists".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1250,6 +1264,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Albums".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1270,6 +1285,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Playlists".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1290,6 +1306,7 @@ impl Default for TabsFile {
             TabFile {
                 name: "Search".to_string(),
                 border_type: BorderTypeFile::None,
+                layout: None,
                 pane: PaneOrSplitFile::Split {
                     borders: BordersFile::NONE,
                     direction: DirectionFile::Vertical,
@@ -1358,6 +1375,35 @@ pub(crate) fn validate_tabs(layout: &SizedPaneOrSplit, tabs: &Tabs) -> Result<()
         "Panes cannot be in layout and tabs at the same time. Please remove following tabs from either layout or tabs: {}",
         panes_in_both_tabs_and_layout.iter().join(", ")
     );
+
+    for tab in tabs.tabs.values() {
+        let Some(tab_layout) = &tab.layout else { continue };
+        let tab_layout_panes = tab_layout.panes_iter().collect_vec();
+        ensure!(
+            tab_layout_panes.iter().filter(|pane| pane.pane == PaneType::TabContent).count() == 1,
+            "Layout of tab '{}' must contain exactly one TabContent pane",
+            tab.name
+        );
+        let overlapping = tab
+            .panes
+            .panes_iter()
+            .flat_map(|tab_pane| {
+                tab_layout_panes.iter().filter(|layout_pane| layout_pane.pane == tab_pane.pane)
+            })
+            .filter(|pane| {
+                !PANES_ALLOWED_IN_BOTH_TAB_AND_LAYOUT
+                    .contains(&PaneTypeDiscriminants::from(&pane.pane))
+            })
+            .map(|pane| PaneTypeDiscriminants::from(&pane.pane))
+            .unique()
+            .collect_vec();
+        ensure!(
+            overlapping.is_empty(),
+            "Panes cannot be in both the layout and the panes of tab '{}': {}",
+            tab.name,
+            overlapping.iter().join(", ")
+        );
+    }
 
     Ok(())
 }

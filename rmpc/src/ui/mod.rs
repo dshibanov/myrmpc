@@ -93,6 +93,7 @@ pub struct Ui<'ui> {
     modals: Vec<Box<dyn Modal>>,
     tabs: HashMap<TabName, TabScreen>,
     layout: SizedPaneOrSplit,
+    tab_layouts: HashMap<TabName, SizedPaneOrSplit>,
     area: Rect,
 }
 
@@ -115,10 +116,29 @@ impl<'ui> Ui<'ui> {
         Ok(Self {
             panes: PaneContainer::new(ctx)?,
             layout: ctx.config.theme.layout.clone(),
+            tab_layouts: Self::init_tab_layouts(ctx),
             modals: Vec::default(),
             area: Rect::default(),
             tabs: Self::init_tabs(ctx)?,
         })
+    }
+
+    fn init_tab_layouts(ctx: &Ctx) -> HashMap<TabName, SizedPaneOrSplit> {
+        ctx.config
+            .tabs
+            .tabs
+            .iter()
+            .filter_map(|(name, tab)| tab.layout.clone().map(|layout| (name.clone(), layout)))
+            .collect()
+    }
+
+    /// Returns the layout of the given tab if it defines its own, otherwise the theme layout.
+    fn pick_layout<'a>(
+        theme_layout: &'a SizedPaneOrSplit,
+        tab_layouts: &'a HashMap<TabName, SizedPaneOrSplit>,
+        tab: &TabName,
+    ) -> &'a SizedPaneOrSplit {
+        tab_layouts.get(tab).unwrap_or(theme_layout)
     }
 
     fn init_tabs(ctx: &Ctx) -> Result<HashMap<TabName, TabScreen>> {
@@ -137,12 +157,21 @@ impl<'ui> Ui<'ui> {
     }
 
     pub fn change_tab(&mut self, new_tab: TabName, ctx: &mut Ctx) -> Result<()> {
-        self.layout.for_each_pane(
+        // Panes in the theme layout are always visible, so they are normally not notified on tab
+        // change. When either tab brings its own layout, the layout panes have to be hidden/shown
+        // as well.
+        let layout_changes = self.tab_layouts.contains_key(&ctx.active_tab)
+            || self.tab_layouts.contains_key(&new_tab);
+
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
             self.area,
             &mut |pane, _, _, _, _| {
                 match self.panes.get_mut(&pane.pane, ctx)? {
                     Panes::TabContent => {
                         active_tab_call!(self, ctx, on_hide(ctx))?;
+                    }
+                    mut pane_instance if layout_changes => {
+                        pane_call!(pane_instance, on_hide(ctx))?;
                     }
                     _ => {}
                 }
@@ -154,12 +183,16 @@ impl<'ui> Ui<'ui> {
         ctx.active_tab = new_tab.clone();
         self.on_event(UiEvent::TabChanged(new_tab), ctx)?;
 
-        self.layout.for_each_pane(
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
             self.area,
             &mut |pane, pane_area, _, _, _| {
                 match self.panes.get_mut(&pane.pane, ctx)? {
                     Panes::TabContent => {
                         active_tab_call!(self, ctx, before_show(pane_area, ctx))?;
+                    }
+                    mut pane_instance if layout_changes => {
+                        pane_call!(pane_instance, calculate_areas(pane_area, ctx))?;
+                        pane_call!(pane_instance, before_show(ctx))?;
                     }
                     _ => {}
                 }
@@ -176,7 +209,7 @@ impl<'ui> Ui<'ui> {
                 .render_widget(Block::default().style(Style::default().bg(bg_color)), frame.area());
         }
 
-        self.layout.for_each_pane_custom_data(
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane_custom_data(
             self.area,
             &mut *frame,
             &mut |pane, pane_area, block, block_area, bg_color, frame| {
@@ -230,7 +263,7 @@ impl<'ui> Ui<'ui> {
             return Ok(());
         }
 
-        self.layout.for_each_pane(
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
             self.area,
             &mut |pane, _, _, _, _| {
                 match self.panes.get_mut(&pane.pane, ctx)? {
@@ -867,7 +900,7 @@ impl<'ui> Ui<'ui> {
     pub fn before_show(&mut self, area: Rect, ctx: &mut Ctx) -> Result<()> {
         self.calc_areas(area, ctx);
 
-        self.layout.for_each_pane(
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
             self.area,
             &mut |pane, pane_area, _, _, _| {
                 match self.panes.get_mut(&pane.pane, ctx)? {
@@ -938,7 +971,7 @@ impl<'ui> Ui<'ui> {
         log::trace!(area:?; "Terminal was resized");
         self.calc_areas(area, ctx);
 
-        self.layout.for_each_pane(
+        Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
             self.area,
             &mut |pane, pane_area, _, _, _| {
                 match self.panes.get_mut(&pane.pane, ctx)? {
@@ -968,7 +1001,7 @@ impl<'ui> Ui<'ui> {
                 // Call on_hide for all panes in the current tab and current
                 // layout because they might not be visible
                 // after the change
-                self.layout.for_each_pane(
+                Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).for_each_pane(
                     self.area,
                     &mut |pane, _, _, _, _| {
                         match self.panes.get_mut(&pane.pane, ctx)? {
@@ -985,6 +1018,7 @@ impl<'ui> Ui<'ui> {
                 )?;
 
                 self.layout = ctx.config.theme.layout.clone();
+                self.tab_layouts = Self::init_tab_layouts(ctx);
                 let new_active_tab = ctx
                     .config
                     .tabs
@@ -1018,7 +1052,7 @@ impl<'ui> Ui<'ui> {
                 .tabs
                 .get(&ctx.active_tab)
                 .is_some_and(|tab| tab.panes.panes_iter().any(|pane| pane.pane == *pane_type))
-                || self.layout.panes_iter().any(|pane| pane.pane == *pane_type);
+                || Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).panes_iter().any(|pane| pane.pane == *pane_type);
 
             match self.panes.get_mut(pane_type, ctx)? {
                 #[cfg(debug_assertions)]
@@ -1067,7 +1101,7 @@ impl<'ui> Ui<'ui> {
                 let visible =
                     self.tabs.get(&ctx.active_tab).is_some_and(|tab| {
                         tab.panes.panes_iter().any(|pane| pane.pane == pane_type)
-                    }) || self.layout.panes_iter().any(|pane| pane.pane == pane_type);
+                    }) || Self::pick_layout(&self.layout, &self.tab_layouts, &ctx.active_tab).panes_iter().any(|pane| pane.pane == pane_type);
 
                 match self.panes.get_mut(&pane_type, ctx)? {
                     #[cfg(debug_assertions)]

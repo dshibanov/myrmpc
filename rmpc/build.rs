@@ -10,7 +10,7 @@ use clap_complete::{
 use clap_mangen::Man;
 use vergen_gitcl::{Emitter, GitclBuilder};
 
-static NAME: &str = "rmpc";
+static NAME: &str = "myrmpc";
 
 fn generate_man_pages(cmd: ClapCommand) -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

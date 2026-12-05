@@ -284,7 +284,9 @@ impl<'panes> PaneContainer<'panes> {
             .tabs
             .tabs
             .values()
-            .flat_map(|tab| tab.panes.panes_iter())
+            .flat_map(|tab| {
+                tab.panes.panes_iter().chain(tab.layout.iter().flat_map(|layout| layout.panes_iter()))
+            })
             .chain(ctx.config.theme.layout.panes_iter())
             .filter_map(|pane| match &pane.pane {
                 PaneType::Browser { levels } => Some((

@@ -9,6 +9,10 @@ homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "myrmpc"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
